@@ -30,7 +30,8 @@ GQL
       '.data.organization.projectV2 | "\(.id) \(.field.id) \(.field.options[] | select(.name == $opt) | .id)"'
 }
 
-# Prints "<item id> <content id> <status option id, or - when unset>" per item.
+# Prints "<item id> <content id> <status option id>" per item; "-" marks an
+# unset Status and, for a draft or redacted item, a missing content id.
 gh_project_items() {
   local query
   query=$(cat <<'GQL'
@@ -55,8 +56,7 @@ GQL
   gh api graphql --paginate -f org="$ORG" -F number="$PROJECT_NUMBER" -f field="$STATUS_FIELD" \
     -f query="$query" \
     --jq '.data.organization.projectV2.items.nodes[]
-          | select(.content.id != null)
-          | "\(.id) \(.content.id) \(.status.optionId // "-")"'
+          | "\(.id) \(.content.id // "-") \(.status.optionId // "-")"'
 }
 
 # Prints "owner/name" per non-archived repository that has issues enabled.
@@ -119,7 +119,7 @@ main() {
   items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
   while read -r item id status; do
     [ -n "$item" ] || continue
-    on_board[$id]=$item
+    [ "$id" = "-" ] || on_board[$id]=$item
   done <<< "$items"
 
   repos=$(gh_list_repos) || die "cannot list repositories of $ORG"
@@ -152,7 +152,7 @@ main() {
   items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
   while read -r item id status; do
     [ -n "$item" ] || continue
-    on_board[$id]=$item
+    [ "$id" = "-" ] || on_board[$id]=$item
     [ "$status" = "-" ] || continue
     if gh_set_status "$project_id" "$item" "$field_id" "$triage_id"; then
       triaged=$((triaged + 1))

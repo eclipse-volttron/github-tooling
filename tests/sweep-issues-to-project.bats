@@ -173,3 +173,16 @@ status p=PROJ i=PVTI_B1 f=FLD o=OPT_TRIAGE" ]
   [ "$status" -eq 97 ]
   [[ "$output" == *"no fixture"* ]]
 }
+
+@test "real gh bodies: draft and redacted items with no Status get Triage, others keep theirs" {
+  fixture info.1 '{"data":{"organization":{"projectV2":{"id":"PROJ","field":{"id":"FLD","options":[{"id":"OPT_TRIAGE","name":"Triage"}]}}}}}'
+  fixture repos.1 '[{"full_name":"test-org/a","archived":false,"has_issues":true}]'
+  fixture issues__test-org__a.1 '[{"node_id":"I_1","html_url":"https://x/a/1"}]'
+  fixture items.1 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_1","content":{"id":"I_1","url":"https://x/a/1"},"status":{"optionId":"OPT_DONE"}},{"id":"PVTI_D","content":{},"status":null},{"id":"PVTI_R","content":null,"status":null},{"id":"PVTI_D2","content":{},"status":{"optionId":"OPT_DONE"}}]}}}}}'
+  fixture status.1 '{"data":{}}'
+  run_real
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Summary: 0 added, 2 set to Triage, 0 failed."* ]]
+  [ "$(mutations)" = "status p=PROJ i=PVTI_D f=FLD o=OPT_TRIAGE
+status p=PROJ i=PVTI_R f=FLD o=OPT_TRIAGE" ]
+}
