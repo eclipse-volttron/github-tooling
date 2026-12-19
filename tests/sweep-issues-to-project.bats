@@ -12,6 +12,9 @@ setup() {
   : > "$FIXTURE/add_fail.txt"
   : > "$FIXTURE/add_vanish.txt"
   : > "$FIXTURE/status_fail.txt"
+  : > "$FIXTURE/issues_fail.txt"
+  : > "$FIXTURE/items_fail_at.txt"
+  : > "$FIXTURE/items_calls.log"
   : > "$FIXTURE/calls.log"
   ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   SWEEP_SCRIPT="${SWEEP_SCRIPT:-$ROOT/tooling/sweep-issues-to-project.sh}"
@@ -185,4 +188,53 @@ status p=PROJ i=PVTI_B1 f=FLD o=OPT_TRIAGE" ]
   [[ "$output" == *"Summary: 0 added, 2 set to Triage, 0 failed."* ]]
   [ "$(mutations)" = "status p=PROJ i=PVTI_D f=FLD o=OPT_TRIAGE
 status p=PROJ i=PVTI_R f=FLD o=OPT_TRIAGE" ]
+}
+
+@test "a failed repo list fails the run before any add" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  : > "$FIXTURE/repos_fail"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list repositories of test-org"* ]]
+  [ ! -s "$FIXTURE/calls.log" ]
+}
+
+@test "a failed issue list of one repo fails the run before any add" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  repo_with_issues test-org/b I_2 https://x/b/issues/2
+  echo test-org/b > "$FIXTURE/issues_fail.txt"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list open issues of test-org/b"* ]]
+  [ ! -s "$FIXTURE/calls.log" ]
+}
+
+@test "a failed first board read fails the run before any add" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  echo 1 > "$FIXTURE/items_fail_at.txt"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list items of project 15"* ]]
+  [ ! -s "$FIXTURE/calls.log" ]
+}
+
+@test "a failed second board read fails the run without claiming issues are missing" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  echo 2 > "$FIXTURE/items_fail_at.txt"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list items of project 15"* ]]
+  [[ "$output" != *"Not on board"* ]]
+}
+
+@test "a failed add is in the failure list and the summary count" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1 I_2 https://x/a/issues/2
+  echo "I_1" > "$FIXTURE/add_fail.txt"
+  GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary.md"
+  export GITHUB_STEP_SUMMARY
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Summary: 1 added, 1 set to Triage, 2 failed."* ]]
+  /usr/bin/grep -qx 'Failed to add https://x/a/issues/1' "$GITHUB_STEP_SUMMARY"
+  /usr/bin/grep -qx 'Not on board: https://x/a/issues/1' "$GITHUB_STEP_SUMMARY"
 }

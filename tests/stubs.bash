@@ -5,16 +5,30 @@
 #   repos.txt   one "owner/name" per line
 #   issues/     one file per repo, "<content id> <url>" per open issue
 #   add_fail.txt, add_vanish.txt   content ids whose add errors / is lost
+#   status_fail.txt   item ids whose Status update errors
 #   search.txt  entries the search index wrongly reports as off the board
+#   repos_fail   when present, the repo list errors
+#   issues_fail.txt   repos whose issue list errors
+#   items_fail_at.txt   the n-th board read errors (items_calls.log counts reads)
 #   calls.log   one "add ..." or "status ..." line per mutation
 
 gh_project_info() { echo "PROJ FIELD TRIAGE_OPT"; }
 
-gh_project_items() { cat "$FIXTURE/items.txt"; }
+gh_project_items() {
+  echo read >> "$FIXTURE/items_calls.log"
+  if [ "$(awk 'END { print NR }' "$FIXTURE/items_calls.log")" = "$(cat "$FIXTURE/items_fail_at.txt")" ]; then
+    return 1
+  fi
+  cat "$FIXTURE/items.txt"
+}
 
-gh_list_repos() { cat "$FIXTURE/repos.txt"; }
+gh_list_repos() {
+  [ ! -e "$FIXTURE/repos_fail" ] || return 1
+  cat "$FIXTURE/repos.txt"
+}
 
 gh_repo_issues() {
+  if /usr/bin/grep -qxF "$1" "$FIXTURE/issues_fail.txt"; then return 1; fi
   local f="$FIXTURE/issues/${1//\//__}.txt"
   if [ -f "$f" ]; then cat "$f"; fi
 }
