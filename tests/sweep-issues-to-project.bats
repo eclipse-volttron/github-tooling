@@ -281,3 +281,9 @@ status p=PROJ i=PVTI_R f=FLD o=OPT_TRIAGE" ]
   [ "$status" -ne 0 ]
   [[ "$output" == *"project 15 has no Triage option"* ]]
 }
+
+@test "the workflow pins checkout by SHA and drops its credentials" {
+  local wf="$ROOT/.github/workflows/add-issues-to-project.yml"
+  /usr/bin/grep -qE '^ +- uses: actions/checkout@[0-9a-f]{40} # v4\.2\.2$' "$wf"
+  /usr/bin/grep -qE '^ +persist-credentials: false$' "$wf"
+}
