@@ -1,7 +1,8 @@
 name: Add org issues to project
 
-# Every open issue in any eclipse-volttron repo that is not yet on the org
-# project gets added. Search-based, so new repos are covered automatically.
+# Every open issue in any non-archived eclipse-volttron repo that is not yet on
+# the org project gets added with Status Triage, so new repos are covered
+# automatically. The run fails when an issue cannot be put on the board.
 
 on:
   schedule:
@@ -15,6 +16,9 @@ env:
 jobs:
   sweep:
     runs-on: ubuntu-22.04
+    # Project writes go through the PAT; the token only checks out this repo.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Add missing open issues to project
