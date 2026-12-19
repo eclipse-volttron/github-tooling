@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Fake gh for the bats suite: serves recorded JSON from $GHFIX so the real
+# gh_* function bodies and their jq filters run offline.
+#   <key>.<n>.json  one page per file, in name order; --paginate serves all
+#                   of them, a call without it serves the first only
+#   <key>.fail      the call exits 1
+#   items_after.*   served for key items once an add has been made
+#   gh.log          "<key> <name>=<value> ..." per call, query text left out
+# Keys: info, items, add, status, repos, issues__<owner>__<name>.
+# A key with no fixture exits 97 so an unexpected call cannot pass quietly.
+set -euo pipefail
+
+paginate=0 jq_expr="" endpoint="" query="" logged=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    api) ;;
+    --paginate) paginate=1 ;;
+    --jq) jq_expr=$2; shift ;;
+    -f | -F)
+      case "$2" in
+        query=*) query=${2#query=} ;;
+        *) logged+=("$2") ;;
+      esac
+      shift
+      ;;
+    *) endpoint=$1 ;;
+  esac
+  shift
+done
+
+case "$endpoint" in
+  graphql)
+    case "$query" in
+      *addProjectV2ItemById*) key=add ;;
+      *updateProjectV2ItemFieldValue*) key=status ;;
+      *"items(first"*) key=items ;;
+      *) key=info ;;
+    esac
+    ;;
+  orgs/*/repos\?*) key=repos ;;
+  repos/*/issues\?*)
+    key=${endpoint#repos/}
+    key="issues__${key%%/issues*}"
+    key=${key//\//__}
+    ;;
+  *)
+    echo "fake gh: unexpected endpoint '$endpoint'" >&2
+    exit 97
+    ;;
+esac
+
+echo "$key ${logged[*]+"${logged[*]}"}" >> "$GHFIX/gh.log"
+[ ! -e "$GHFIX/$key.fail" ] || { echo "fake gh: $key failed" >&2; exit 1; }
+[ "$key" != add ] || : > "$GHFIX/added"
+src=$key
+[ "$key" != items ] || [ ! -e "$GHFIX/added" ] || [ -z "$(ls "$GHFIX"/items_after.*.json 2>/dev/null)" ] || src=items_after
+
+pages=("$GHFIX/$src".*.json)
+[ -e "${pages[0]}" ] || { echo "fake gh: no fixture for $src" >&2; exit 97; }
+[ "$paginate" -eq 1 ] || pages=("${pages[0]}")
+for page in "${pages[@]}"; do
+  if [ -n "$jq_expr" ]; then
+    jq -r "$jq_expr" "$page"
+  else
+    cat "$page"
+  fi
+done
