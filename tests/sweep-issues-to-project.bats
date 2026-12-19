@@ -87,10 +87,9 @@ run_sweep() {
   /usr/bin/grep -qx 'PVTI_I_2 I_2 TRIAGE_OPT' "$FIXTURE/items.txt"
 }
 
-@test "a stale search hit for an issue already on the board is not added" {
+@test "an open issue already on the board is neither added nor changed" {
   repo_with_issues test-org/a I_188 https://x/a/issues/188
   echo "PVTI_188 I_188 OPT_DONE" > "$FIXTURE/items.txt"
-  echo "I_188 https://x/a/issues/188" > "$FIXTURE/search.txt"
   run_sweep
   [ "$status" -eq 0 ]
   [[ "$output" != *"Added"* ]]
