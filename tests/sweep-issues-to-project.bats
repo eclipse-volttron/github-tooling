@@ -1,5 +1,8 @@
 #!/usr/bin/env bats
-# The sweep runs against stubbed gh_* functions only; nothing here reaches GitHub.
+# Most tests stub the gh_* functions (tests/stubs.bash). The "real gh bodies"
+# tests run the script's own gh_* functions against tests/fake-gh. Nothing here
+# reaches GitHub: a fake gh is always first on PATH and setup refuses to run
+# otherwise.
 
 setup() {
   FIXTURE="$BATS_TEST_TMPDIR/fixture"
@@ -15,6 +18,30 @@ setup() {
   STUBS="${SWEEP_STUBS:-$BATS_TEST_DIRNAME/stubs.bash}"
   export FIXTURE SWEEP_SCRIPT STUBS
   export ORG=test-org PROJECT_NUMBER=15
+
+  GHFIX="$BATS_TEST_TMPDIR/ghfix"
+  mkdir -p "$GHFIX" "$BATS_TEST_TMPDIR/bin"
+  ln -s "$BATS_TEST_DIRNAME/fake-gh" "$BATS_TEST_TMPDIR/bin/gh"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  [ "$(command -v gh)" = "$BATS_TEST_TMPDIR/bin/gh" ] || {
+    echo "setup: the real gh is reachable; refusing to run" >&2
+    return 1
+  }
+  export GHFIX PATH
+}
+
+# fixture <name> <json>: one recorded gh response, e.g. fixture repos.1 '[...]'
+fixture() {
+  printf '%s\n' "$2" > "$GHFIX/$1.json"
+}
+
+run_real() {
+  run bash -c 'source "$SWEEP_SCRIPT"; main'
+}
+
+# The mutations the sweep made through the fake gh, in order.
+mutations() {
+  /usr/bin/grep -E '^(add|status) ' "$GHFIX/gh.log"
 }
 
 # repo_with_issues <owner/name> <content id> <url> [<content id> <url> ...]
@@ -114,4 +141,35 @@ run_sweep() {
   run_sweep
   [ "$status" -ne 0 ]
   [[ "$output" == *"ORG is required"* ]]
+}
+
+@test "real gh bodies: paginate, skip archived and issues-disabled repos, drop pull requests" {
+  fixture info.1 '{"data":{"organization":{"projectV2":{"id":"PROJ","field":{"id":"FLD","options":[{"id":"OPT_TODO","name":"Todo"},{"id":"OPT_TRIAGE","name":"Triage"}]}}}}}'
+  fixture repos.1 '[{"full_name":"test-org/a","archived":false,"has_issues":true},{"full_name":"test-org/old","archived":true,"has_issues":true},{"full_name":"test-org/noissues","archived":false,"has_issues":false}]'
+  fixture repos.2 '[{"full_name":"test-org/b","archived":false,"has_issues":true}]'
+  fixture issues__test-org__a.1 '[{"node_id":"I_A1","html_url":"https://x/a/1"},{"node_id":"I_A3","html_url":"https://x/a/3"},{"node_id":"PR_X","html_url":"https://x/a/pull/9","pull_request":{}}]'
+  fixture issues__test-org__a.2 '[{"node_id":"I_A2","html_url":"https://x/a/2"}]'
+  fixture issues__test-org__b.1 '[{"node_id":"I_B1","html_url":"https://x/b/1"}]'
+  fixture items.1 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_A1","content":{"id":"I_A1","url":"https://x/a/1"},"status":{"optionId":"OPT_TODO"}}]}}}}}'
+  fixture items.2 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_A3","content":{"id":"I_A3","url":"https://x/a/3"},"status":null}]}}}}}'
+  fixture items_after.1 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_A1","content":{"id":"I_A1","url":"https://x/a/1"},"status":{"optionId":"OPT_TODO"}}]}}}}}'
+  fixture items_after.2 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_A3","content":{"id":"I_A3","url":"https://x/a/3"},"status":null},{"id":"PVTI_A2","content":{"id":"I_A2","url":"https://x/a/2"},"status":null},{"id":"PVTI_B1","content":{"id":"I_B1","url":"https://x/b/1"},"status":null}]}}}}}'
+  fixture add.1 '{"data":{"addProjectV2ItemById":{"item":{"id":"PVTI_NEW"}}}}'
+  fixture status.1 '{"data":{}}'
+  run_real
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Summary: 2 added, 3 set to Triage, 0 failed."* ]]
+  [ "$(mutations)" = "add p=PROJ c=I_A2
+add p=PROJ c=I_B1
+status p=PROJ i=PVTI_A3 f=FLD o=OPT_TRIAGE
+status p=PROJ i=PVTI_A2 f=FLD o=OPT_TRIAGE
+status p=PROJ i=PVTI_B1 f=FLD o=OPT_TRIAGE" ]
+  /usr/bin/grep -qx 'info org=test-org number=15 field=Status' "$GHFIX/gh.log"
+}
+
+@test "the fake gh is first on PATH and fails an unfixtured call" {
+  [ "$(command -v gh)" = "$BATS_TEST_TMPDIR/bin/gh" ]
+  run gh api graphql -f query='query { viewer { login } }'
+  [ "$status" -eq 97 ]
+  [[ "$output" == *"no fixture"* ]]
 }
