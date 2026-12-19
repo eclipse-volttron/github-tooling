@@ -238,3 +238,46 @@ status p=PROJ i=PVTI_R f=FLD o=OPT_TRIAGE" ]
   /usr/bin/grep -qx 'Failed to add https://x/a/issues/1' "$GITHUB_STEP_SUMMARY"
   /usr/bin/grep -qx 'Not on board: https://x/a/issues/1' "$GITHUB_STEP_SUMMARY"
 }
+
+@test "a failed Triage update names the issue URL when the item has one" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  echo "PVTI_1 I_1 - https://x/a/issues/1" > "$FIXTURE/items.txt"
+  echo "PVTI_1" > "$FIXTURE/status_fail.txt"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Failed to set Triage on https://x/a/issues/1"* ]]
+}
+
+@test "a failed Triage update names the item id for a draft" {
+  repo_with_issues test-org/a I_1 https://x/a/issues/1
+  printf '%s\n' "PVTI_1 I_1 OPT_DONE https://x/a/issues/1" "PVTI_D - - -" > "$FIXTURE/items.txt"
+  echo "PVTI_D" > "$FIXTURE/status_fail.txt"
+  run_sweep
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Failed to set Triage on item PVTI_D"* ]]
+}
+
+@test "real gh bodies: a failed Triage update prints the URL the board read returned" {
+  fixture info.1 '{"data":{"organization":{"projectV2":{"id":"PROJ","field":{"id":"FLD","options":[{"id":"OPT_TRIAGE","name":"Triage"}]}}}}}'
+  fixture repos.1 '[{"full_name":"test-org/a","archived":false,"has_issues":true}]'
+  fixture issues__test-org__a.1 '[{"node_id":"I_1","html_url":"https://x/a/1"}]'
+  fixture items.1 '{"data":{"organization":{"projectV2":{"items":{"nodes":[{"id":"PVTI_1","content":{"id":"I_1","url":"https://x/a/1"},"status":null}]}}}}}'
+  : > "$GHFIX/status.fail"
+  run_real
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Failed to set Triage on https://x/a/1"* ]]
+}
+
+@test "a project with no Status field fails naming the field" {
+  fixture info.1 '{"data":{"organization":{"projectV2":{"id":"PROJ","field":null}}}}'
+  run_real
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"project 15 has no Status field"* ]]
+}
+
+@test "a Status field with no Triage option fails naming the option" {
+  fixture info.1 '{"data":{"organization":{"projectV2":{"id":"PROJ","field":{"id":"FLD","options":[{"id":"OPT_TODO","name":"Todo"}]}}}}}'
+  run_real
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"project 15 has no Triage option"* ]]
+}

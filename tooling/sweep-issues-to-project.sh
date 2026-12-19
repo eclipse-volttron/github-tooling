@@ -8,7 +8,8 @@ set -euo pipefail
 STATUS_FIELD=Status
 TRIAGE_OPTION=Triage
 
-# Prints "<project id> <status field id> <Triage option id>".
+# Prints "<project id> <status field id> <Triage option id>"; "-" marks a part
+# the project lacks.
 gh_project_info() {
   local query
   query=$(cat <<'GQL'
@@ -27,11 +28,12 @@ GQL
   gh api graphql -f org="$ORG" -F number="$PROJECT_NUMBER" -f field="$STATUS_FIELD" \
     -f query="$query" |
     jq -r --arg opt "$TRIAGE_OPTION" \
-      '.data.organization.projectV2 | "\(.id) \(.field.id) \(.field.options[] | select(.name == $opt) | .id)"'
+      '.data.organization.projectV2 as $p
+       | "\($p.id // "-") \($p.field.id // "-") \(first($p.field.options[]? | select(.name == $opt) | .id) // "-")"'
 }
 
-# Prints "<item id> <content id> <status option id>" per item; "-" marks an
-# unset Status and, for a draft or redacted item, a missing content id.
+# Prints "<item id> <content id> <status option id> <url>" per item; "-" marks
+# an unset Status and, for a draft or redacted item, a missing content id or url.
 gh_project_items() {
   local query
   query=$(cat <<'GQL'
@@ -41,7 +43,7 @@ query($org: String!, $number: Int!, $field: String!, $endCursor: String) {
       items(first: 100, after: $endCursor) {
         nodes {
           id
-          content { ... on Issue { id } ... on PullRequest { id } }
+          content { ... on Issue { id url } ... on PullRequest { id url } }
           status: fieldValueByName(name: $field) {
             ... on ProjectV2ItemFieldSingleSelectValue { optionId }
           }
@@ -56,7 +58,7 @@ GQL
   gh api graphql --paginate -f org="$ORG" -F number="$PROJECT_NUMBER" -f field="$STATUS_FIELD" \
     -f query="$query" \
     --jq '.data.organization.projectV2.items.nodes[]
-          | "\(.id) \(.content.id // "-") \(.status.optionId // "-")"'
+          | "\(.id) \(.content.id // "-") \(.status.optionId // "-") \(.content.url // "-")"'
 }
 
 # Prints "owner/name" per non-archived repository that has issues enabled.
@@ -106,18 +108,20 @@ main() {
   : "${ORG:?ORG is required}"
   : "${PROJECT_NUMBER:?PROJECT_NUMBER is required}"
   local info project_id field_id triage_id
-  local items repos repo issues id url item status
+  local items repos repo issues id url item status where
   local -A on_board=() open_url=()
   local -a open_order=() failed=()
   local added=0 triaged=0
 
   info=$(gh_project_info) || die "cannot read project $PROJECT_NUMBER"
   read -r project_id field_id triage_id <<< "$info"
-  [ -n "$project_id" ] && [ -n "$field_id" ] && [ -n "$triage_id" ] ||
-    die "project $PROJECT_NUMBER has no $STATUS_FIELD field with a $TRIAGE_OPTION option"
+  [ -n "$triage_id" ] || die "cannot read project $PROJECT_NUMBER"
+  [ "$project_id" != "-" ] || die "project $PROJECT_NUMBER not found in $ORG"
+  [ "$field_id" != "-" ] || die "project $PROJECT_NUMBER has no $STATUS_FIELD field"
+  [ "$triage_id" != "-" ] || die "project $PROJECT_NUMBER has no $TRIAGE_OPTION option in its $STATUS_FIELD field"
 
   items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
-  while read -r item id status; do
+  while read -r item id status url; do
     [ -n "$item" ] || continue
     [ "$id" = "-" ] || on_board[$id]=$item
   done <<< "$items"
@@ -150,15 +154,17 @@ main() {
   # final check that every open issue is on it.
   on_board=()
   items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
-  while read -r item id status; do
+  while read -r item id status url; do
     [ -n "$item" ] || continue
     [ "$id" = "-" ] || on_board[$id]=$item
     [ "$status" = "-" ] || continue
     if gh_set_status "$project_id" "$item" "$field_id" "$triage_id"; then
       triaged=$((triaged + 1))
     else
-      echo "::error::Failed to set $TRIAGE_OPTION on item $item"
-      failed+=("Failed to set $TRIAGE_OPTION on item $item")
+      where="item $item"
+      [ -z "$url" ] || [ "$url" = "-" ] || where=$url
+      echo "::error::Failed to set $TRIAGE_OPTION on $where"
+      failed+=("Failed to set $TRIAGE_OPTION on $where")
     fi
   done <<< "$items"
 
