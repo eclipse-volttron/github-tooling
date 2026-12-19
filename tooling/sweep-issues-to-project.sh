@@ -104,6 +104,26 @@ die() {
   exit 1
 }
 
+# Reads the board into $items and indexes the content ids on it into on_board.
+# Drafts have no content id, so they are never "on board" for issue matching.
+# Uses main's locals.
+load_board() {
+  local item id status url
+  items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
+  on_board=()
+  while read -r item id status url; do
+    [ -n "$item" ] || continue
+    [ "$id" = "-" ] || on_board[$id]=$item
+  done <<< "$items"
+}
+
+# Prints an error annotation and records the failure for the summary and exit
+# status. Uses main's $failed.
+fail() {
+  echo "::error::$*"
+  failed+=("$*")
+}
+
 main() {
   : "${ORG:?ORG is required}"
   : "${PROJECT_NUMBER:?PROJECT_NUMBER is required}"
@@ -120,11 +140,7 @@ main() {
   [ "$field_id" != "-" ] || die "project $PROJECT_NUMBER has no $STATUS_FIELD field"
   [ "$triage_id" != "-" ] || die "project $PROJECT_NUMBER has no $TRIAGE_OPTION option in its $STATUS_FIELD field"
 
-  items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
-  while read -r item id status url; do
-    [ -n "$item" ] || continue
-    [ "$id" = "-" ] || on_board[$id]=$item
-  done <<< "$items"
+  load_board
 
   repos=$(gh_list_repos) || die "cannot list repositories of $ORG"
   [ -n "$repos" ] || die "no repositories returned for $ORG"
@@ -145,33 +161,27 @@ main() {
       echo "Added $url"
       added=$((added + 1))
     else
-      echo "::error::Failed to add $url"
-      failed+=("Failed to add $url")
+      fail "Failed to add $url"
     fi
   done
 
   # Re-read the board: it is the one source for both the Status gaps and the
   # final check that every open issue is on it.
-  on_board=()
-  items=$(gh_project_items) || die "cannot list items of project $PROJECT_NUMBER"
+  load_board
   while read -r item id status url; do
-    [ -n "$item" ] || continue
-    [ "$id" = "-" ] || on_board[$id]=$item
-    [ "$status" = "-" ] || continue
+    [ -n "$item" ] && [ "$status" = "-" ] || continue
     if gh_set_status "$project_id" "$item" "$field_id" "$triage_id"; then
       triaged=$((triaged + 1))
     else
       where="item $item"
       [ -z "$url" ] || [ "$url" = "-" ] || where=$url
-      echo "::error::Failed to set $TRIAGE_OPTION on $where"
-      failed+=("Failed to set $TRIAGE_OPTION on $where")
+      fail "Failed to set $TRIAGE_OPTION on $where"
     fi
   done <<< "$items"
 
   for id in "${open_order[@]+"${open_order[@]}"}"; do
     [ -z "${on_board[$id]:-}" ] || continue
-    echo "::error::Not on board: ${open_url[$id]}"
-    failed+=("Not on board: ${open_url[$id]}")
+    fail "Not on board: ${open_url[$id]}"
   done
 
   echo "Summary: $added added, $triaged set to $TRIAGE_OPTION, ${#failed[@]} failed."
