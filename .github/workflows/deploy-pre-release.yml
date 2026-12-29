@@ -3,7 +3,15 @@ name: Deploy Pre-Release Artifacts
 
 on:
   workflow_call:
-   secrets:
+    inputs:
+      python-version:
+        description: >-
+          The Python version the project is installed and built with (and, for a release, tested and scanned with).
+          It must be in the project's python range.
+        required: false
+        default: '3.11'
+        type: string
+    secrets:
       pypi-token:
         required: true
 
@@ -14,7 +22,7 @@ defaults:
 env:
   LANG: en_US.utf-8
   LC_ALL: en_US.utf-8
-  PYTHON_VERSION: '3.10'
+  PYTHON_VERSION: ${{ inputs.python-version }}
   OWNER: eclipse-volttron
   POETRY_VERSION: '2.1.1'
 
