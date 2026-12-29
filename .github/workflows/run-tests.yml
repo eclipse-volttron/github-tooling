@@ -5,8 +5,8 @@ on:
     inputs:
       python-versions:
         description: >-
-          JSON list of the Python versions to test. Defaults to 3.11 to 3.15; to narrow it, pass for example
-          '["3.11", "3.12"]'.
+          JSON list of the Python versions to test, each a quoted string: '["3.11", "3.12"]'. An unquoted 3.10 is
+          the number 3.1, so the list is refused unless every entry is a string. Without it, the default below.
         required: false
         default: '["3.11", "3.12", "3.13", "3.14", "3.15"]'
         type: string
@@ -20,7 +20,25 @@ env:
   LC_ALL: en_US.utf-8
 
 jobs:
+  python-versions:
+    # Refuses a list with an entry that is not a string, and names the versions tested in the run's summary, so a
+    # caller that narrows the list does so visibly.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check and report the Python versions
+        env:
+          VERSIONS: ${{ inputs.python-versions }}
+        run: |
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<< "$VERSIONS" > /dev/null; then
+            echo "::error::python-versions must be a JSON list of quoted version strings, got: $VERSIONS"
+            exit 1
+          fi
+          tested=$(jq -r 'join(", ")' <<< "$VERSIONS")
+          echo "::notice::Python versions tested: $tested"
+          echo "Python versions tested: $tested" >> "$GITHUB_STEP_SUMMARY"
+
   run-tests:
+    needs: python-versions
     strategy:
       # Report every Python version's result instead of cancelling the others when one fails.
       fail-fast: false
