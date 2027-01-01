@@ -2,6 +2,15 @@ name: Run tests
 
 on:
   workflow_call:
+    inputs:
+      python-versions:
+        description: >-
+          JSON list of the Python versions to test, each a quoted string: '["3.11", "3.12"]'. An unquoted 3.10 is
+          the number 3.1, so the list is refused unless every entry is a string. Without it (or empty), the
+          DEFAULT_PYTHON_VERSIONS below. The run summary names any default version the list leaves out.
+        required: false
+        default: ''
+        type: string
 
 defaults:
   run:
@@ -10,19 +19,60 @@ defaults:
 env:
   LANG: en_US.utf-8
   LC_ALL: en_US.utf-8
+  # The Python versions tested when a caller passes no python-versions. The only place the default is written.
+  DEFAULT_PYTHON_VERSIONS: '["3.11", "3.12", "3.13", "3.14", "3.15"]'
 
 jobs:
+  python-versions:
+    # Resolves the list to test (the caller's, or the default), refuses a list with an entry that is not a string,
+    # and writes to the run's summary the versions tested and any default version left out, so a caller that
+    # narrows the list does so visibly. The test jobs take their matrix from this job's output.
+    runs-on: ubuntu-24.04
+    outputs:
+      versions: ${{ steps.check.outputs.versions }}
+    steps:
+      - name: Check and report the Python versions
+        id: check
+        env:
+          REQUESTED: ${{ inputs.python-versions }}
+        run: |
+          versions=${REQUESTED:-$DEFAULT_PYTHON_VERSIONS}
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<< "$versions" > /dev/null; then
+            echo "::error::python-versions must be a JSON list of quoted version strings, got: $versions"
+            exit 1
+          fi
+          echo "versions=$(jq -c . <<< "$versions")" >> "$GITHUB_OUTPUT"
+          tested=$(jq -r 'join(", ")' <<< "$versions")
+          default=$DEFAULT_PYTHON_VERSIONS
+          left_out=$(jq -r --argjson default "$default" '. as $list | $default - $list | join(", ")' <<< "$versions")
+          extra=$(jq -r --argjson default "$default" '. - $default | join(", ")' <<< "$versions")
+          echo "::notice::Python versions tested: $tested"
+          echo "Python versions tested: $tested" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$left_out" ]; then
+            echo "::warning::Python versions in the default but not tested here: $left_out"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Not tested (in the default, left out by this caller's python-versions): $left_out" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$extra" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Also tested (not in the default): $extra" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   run-tests:
+    needs: python-versions
     strategy:
+      # Report every Python version's result instead of cancelling the others when one fails.
+      fail-fast: false
       matrix:
-        os: ["ubuntu-22.04"]
-        python: ["3.10", "3.11"]
+        os: ["ubuntu-24.04"]
+        python: ${{ fromJSON(needs.python-versions.outputs.versions) }}
 
     runs-on: ${{ matrix.os }}
 
     steps:
-      - run: echo "🔎 The job was triggered from repository ${{ github.repository }} and branch ${{ github.ref }}"
-      - run: echo "🐧 This job is now running on a ${{ runner.os }} server hosted by GitHub!"
+      - run: echo "The job was triggered from repository ${{ github.repository }} and branch ${{ github.ref }}"
+      - run: echo "This job is now running on a ${{ runner.os }} server hosted by GitHub!"
 
       #----------------------------------------------
       #       check-out repo and set-up python
